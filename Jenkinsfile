@@ -17,7 +17,6 @@ pipeline {
 
     stage('Install & Test (Node 16 via DinD)') {
       steps {
-        // Stream the workspace into the container (no -v mounts) and run tests inside
         sh '''
           set -eux
           tar -C "$WORKSPACE" -cz . \
@@ -27,8 +26,8 @@ pipeline {
               tar -xz -C /app
               cd /app
               node -v && npm -v
-              npm install --save
-              npm test || echo "No tests found"
+              npm install
+              npm test
             '
         '''
       }
@@ -39,7 +38,6 @@ pipeline {
         sh '''
           set -eux
           mkdir -p odc
-          # Stream source in; run ODC; stream HTML report back out to the workspace file
           tar -C "$WORKSPACE" -cz . \
           | docker run --rm -i --entrypoint sh owasp/dependency-check:latest -lc '
               set -eux
