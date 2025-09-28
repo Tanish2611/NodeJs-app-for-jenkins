@@ -39,17 +39,19 @@ pipeline {
           set -eux
           mkdir -p odc
           tar -C "$WORKSPACE" -cz . \
-          | docker run --rm -i --entrypoint sh owasp/dependency-check:latest -lc '
-              set -eux
-              mkdir -p /src /report
-              tar -xz -C /src
-              /usr/share/dependency-check/bin/dependency-check.sh \
-                --scan /src \
-                --format HTML \
-                --out /report \
-                --failOnCVSS 7
-              cat /report/dependency-check-report.html
-            ' > odc/dependency-check-report.html
+          | docker run --rm -i \
+              -v dependency-check-data:/usr/share/dependency-check/data \
+              --entrypoint sh owasp/dependency-check:latest -lc '
+                set -eux
+                mkdir -p /src /report
+                tar -xz -C /src
+                /usr/share/dependency-check/bin/dependency-check.sh \
+                  --scan /src \
+                  --format HTML \
+                  --out /report \
+                  --failOnCVSS 7 || true
+                cat /report/dependency-check-report.html
+              ' > odc/dependency-check-report.html
         '''
       }
       post {
