@@ -1,112 +1,117 @@
 pipeline {
-    agent any
+  agent any
+  options {
+    timestamps()
+    buildDiscarder(logRotator(numToKeepStr: '30')) // keep last 30 builds
+  }
+  environment {
+    REGISTRY     = "docker.io"
+    IMAGE        = "21700307/be-sample"
+    DOCKER_CREDS = "ac2cc36c-f9b0-4099-8ab1-8d8bad97dab8" // your working DockerHub creds ID
+  }
 
-    environment {
-        DOCKER_REGISTRY = "docker.io"
-        DOCKER_IMAGE = "21700307/be-sample"
+  stages {
+    stage('Checkout') {
+      steps { checkout scm }
     }
 
-    stages {
-        stage('Checkout') {
-            steps {
-                checkout scm
-            }
-        }
+    stage('Install & Test (Node 16 via DinD)') {
+      steps {
+        sh '''
+          set -eux
+          # Stream workspace into a clean Node 16 container and run tests
+          tar -C "$WORKSPACE" -cz . \
+          | docker run --rm -i node:16 sh -lc '
+              set -eux
+              mkdir -p /app
+              tar -xz -C /app
+              cd /app
 
-        stage('Install & Test (Node 16 via DinD)') {
-            steps {
-                sh '''
-                  set -eux
-                  tar -C "$WORKSPACE" -cz . \
-                  | docker run --rm -i node:16 sh -lc '
-                      set -eux
-                      mkdir -p /app
-                      tar -xz -C /app
-                      cd /app
+              node -v && npm -v
 
-                      node -v && npm -v
+              # Install deps (dev deps included so Jest is available)
+              npm install
 
-                      npm install --save
-                      npm install --save-dev jest jest-junit
+              # Produce JUnit XML for Jenkins
+              JEST_JUNIT_OUTPUT=junit.xml \
+              npx jest --ci --reporters=default --reporters=jest-junit || true
 
-                      JEST_JUNIT_OUTPUT=junit.xml \
-                      npx jest --ci --reporters=default --reporters=jest-junit || true
+              # Emit junit.xml wrapped in markers so host can capture it
+              echo "__JUNIT_START__"
+              cat junit.xml || true
+              echo "__JUNIT_END__"
+            ' \
+          | tee test-output.log \
+          | awk "/__JUNIT_START__/{flag=1;next} /__JUNIT_END__/{flag=0} flag{print}" > junit.xml
 
-                      echo "__JUNIT_START__"
-                      cat junit.xml || true
-                      echo "__JUNIT_END__"
-                    ' \
-                  | tee test-output.log \
-                  | awk "/__JUNIT_START__/{flag=1;next} /__JUNIT_END__/{flag=0} flag{print}" > junit.xml
-
-                  test -s junit.xml && echo "JUnit report captured" || (echo "JUnit report missing" && exit 1)
-                '''
-            }
-            post {
-                always {
-                    junit 'junit.xml'
-                    archiveArtifacts artifacts: 'test-output.log', allowEmptyArchive: true
-                }
-            }
-        }
-
-        stage('Security Scan (OWASP Dependency-Check)') {
-            steps {
-                sh '''
-                  set -eux
-                  mkdir -p odc
-                  tar -C "$WORKSPACE" -cz . \
-                  | docker run --rm -i \
-                      -v dependency-check-data:/usr/share/dependency-check/data \
-                      --entrypoint sh owasp/dependency-check:latest -lc '
-                        set -eux
-                        mkdir -p /src /report
-                        tar -xz -C /src
-                        /usr/share/dependency-check/bin/dependency-check.sh \
-                            --scan /src \
-                            --format HTML \
-                            --out /report \
-                            --failOnCVSS 7 || true
-                        cat /report/dependency-check-report.html
-                      '
-                '''
-            }
-            post {
-                always {
-                    archiveArtifacts artifacts: '**/dependency-check-report.html', allowEmptyArchive: true
-                }
-            }
-        }
-
-        stage('Build Image') {
-            steps {
-                sh '''
-                  set -eux
-                  docker build -t $DOCKER_REGISTRY/$DOCKER_IMAGE:${BUILD_NUMBER} \
-                               -t $DOCKER_REGISTRY/$DOCKER_IMAGE:latest .
-                '''
-            }
-        }
-
-        stage('Push Image') {
-            steps {
-                withCredentials([usernamePassword(credentialsId: 'docker-hub-credentials',
-                                                 usernameVariable: 'USER',
-                                                 passwordVariable: 'PASS')]) {
-                    sh '''
-                      set -eux
-                      echo "$PASS" | docker login -u "$USER" --password-stdin $DOCKER_REGISTRY
-                      docker push $DOCKER_REGISTRY/$DOCKER_IMAGE:${BUILD_NUMBER}
-                      docker push $DOCKER_REGISTRY/$DOCKER_IMAGE:latest
-                    '''
-                }
-            }
-        }
-    }
-
-    post {
+          test -s junit.xml && echo "JUnit report captured" || (echo "JUnit report missing" && exit 1)
+        '''
+      }
+      post {
         always {
-            echo "Pipeline completed. Logs, test results, and reports archived."
+          junit 'junit.xml'                              // publish tests
+          archiveArtifacts artifacts: 'test-output.log', allowEmptyArchive: true
         }
+      }
     }
+
+    stage('Security Scan (OWASP Dependency-Check)') {
+      steps {
+        sh '''
+          set -eux
+          mkdir -p odc
+          # Stream source; cache CVE DB via named volume to prevent long stalls
+          tar -C "$WORKSPACE" -cz . \
+          | docker run --rm -i \
+              -v dependency-check-data:/usr/share/dependency-check/data \
+              --entrypoint sh owasp/dependency-check:latest -lc "
+                set -eux
+                mkdir -p /src /report
+                tar -xz -C /src
+                /usr/share/dependency-check/bin/dependency-check.sh \
+                  --scan /src \
+                  --format HTML \
+                  --out /report \
+                  --failOnCVSS 7 || true
+                cat /report/dependency-check-report.html
+              " > odc/dependency-check-report.html
+        '''
+      }
+      post {
+        always {
+          archiveArtifacts artifacts: 'odc/dependency-check-report.html', allowEmptyArchive: true
+        }
+      }
+    }
+
+    stage('Build Image') {
+      steps {
+        sh '''
+          set -eux
+          docker build -t "$REGISTRY/$IMAGE:${BUILD_NUMBER}" -t "$REGISTRY/$IMAGE:latest" .
+        '''
+      }
+    }
+
+    stage('Push Image') {
+      steps {
+        withCredentials([usernamePassword(credentialsId: env.DOCKER_CREDS,
+                                          usernameVariable: 'USER',
+                                          passwordVariable: 'PASS')]) {
+          sh '''
+            set -eux
+            echo "$PASS" | docker login -u "$USER" --password-stdin "$REGISTRY"
+            docker push "$REGISTRY/$IMAGE:${BUILD_NUMBER}"
+            docker push "$REGISTRY/$IMAGE:latest"
+          '''
+        }
+      }
+    }
+  }
+
+  post {
+    always {
+      echo "Pipeline completed. Logs, test results, and security report archived."
+    }
+  }
 }
