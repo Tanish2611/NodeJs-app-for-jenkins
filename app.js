@@ -2,7 +2,7 @@ const express = require('express');
 const app = express();
 
 // Cloud-friendly: default 3000, can be overridden by env PORT
-const port = process.env.PORT || 3000;
+const port = process.env.PORT || 8080;
 
 app.get('/', (req, res) => res.send('Hello World!'));
 app.get('/health', (req, res) => res.json({ status: 'ok' }));
