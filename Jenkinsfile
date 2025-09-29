@@ -6,7 +6,7 @@ pipeline {
   }
   environment {
     REGISTRY     = "docker.io"
-    IMAGE        = "21700307/node-project2"
+    IMAGE        = "21700307/be-sample"
     DOCKER_CREDS = "ac2cc36c-f9b0-4099-8ab1-8d8bad97dab8"
   }
 
