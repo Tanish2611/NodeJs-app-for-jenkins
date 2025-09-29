@@ -1,20 +1,14 @@
 pipeline {
   agent any
-  options {
-    timestamps()
-    buildDiscarder(logRotator(numToKeepStr: '30'))
-  }
+  options { timestamps(); buildDiscarder(logRotator(numToKeepStr: '30')) }
   environment {
     REGISTRY     = "docker.io"
     IMAGE        = "21700307/be-sample"
-    // Docker Hub credential ID (exact one you provided)
-    DOCKER_CREDS = "ac2cc36c-f9b0-4099-8ab1-8d8bad97dab8"
+    DOCKER_CREDS = "ac2cc36c-f9b0-4099-8ab1-8d8bad97dab8" // <-- your ID
   }
 
   stages {
-    stage('Checkout') {
-      steps { checkout scm }  // GitLab creds are set in the Jenkins job (ID: 895c670a-33db-41ec-94de-25e34ae764ca)
-    }
+    stage('Checkout') { steps { checkout scm } }
 
     stage('Install & Test (Node 16 via DinD)') {
       steps {
@@ -22,10 +16,7 @@ pipeline {
           set -eux
           tar -C "$WORKSPACE" -cz . \
           | docker run --rm -i node:16 sh -lc '
-              set -eux
-              mkdir -p /app
-              tar -xz -C /app
-              cd /app
+              set -eux; mkdir -p /app; tar -xz -C /app; cd /app
               node -v && npm -v
               npm install
               JEST_JUNIT_OUTPUT=junit.xml npx jest --ci --reporters=default --reporters=jest-junit || true
@@ -55,19 +46,13 @@ pipeline {
           tar -C "$WORKSPACE" -cz . \
           | docker run --rm -i -v dependency-check-data:/usr/share/dependency-check/data \
               --entrypoint sh owasp/dependency-check:latest -lc "
-                set -eux
-                mkdir -p /src /report
-                tar -xz -C /src
+                set -eux; mkdir -p /src /report; tar -xz -C /src
                 /usr/share/dependency-check/bin/dependency-check.sh --scan /src --format HTML --out /report --failOnCVSS 7 || true
                 cat /report/dependency-check-report.html
               " > odc/dependency-check-report.html
         '''
       }
-      post {
-        always {
-          archiveArtifacts artifacts: 'odc/dependency-check-report.html', allowEmptyArchive: true
-        }
-      }
+      post { always { archiveArtifacts artifacts: 'odc/dependency-check-report.html', allowEmptyArchive: true } }
     }
 
     stage('Build Image') {
@@ -84,6 +69,7 @@ pipeline {
         withCredentials([usernamePassword(credentialsId: env.DOCKER_CREDS, usernameVariable: 'USER', passwordVariable: 'PASS')]) {
           sh '''
             set -eux
+            echo "Using Docker Hub credential ID: '''"${DOCKER_CREDS}"''' (user: $USER)"
             echo "$PASS" | docker login -u "$USER" --password-stdin "$REGISTRY"
             docker push "$REGISTRY/$IMAGE:${BUILD_NUMBER}"
             docker push "$REGISTRY/$IMAGE:latest"
@@ -93,9 +79,5 @@ pipeline {
     }
   }
 
-  post {
-    always {
-      echo "Pipeline completed. Logs, test results, and security report archived."
-    }
-  }
+  post { always { echo "Done. Logs, test results, and security report archived."; } }
 }
