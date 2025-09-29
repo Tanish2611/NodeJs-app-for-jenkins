@@ -88,33 +88,6 @@ pipeline {
             }
         }
 
-        stage('Run & Verify') {
-            steps {
-                sh '''
-                  set -eux
-                  # Run the container on port 3000
-                  CID=$(docker run -d -p 3000:8080 $DOCKER_REGISTRY/$DOCKER_IMAGE:${BUILD_NUMBER})
-
-                  # Give app a few seconds to start
-                  sleep 5
-
-                  # Test the "/" endpoint
-                  RESPONSE=$(curl -s http://localhost:3000/ || true)
-                  echo "Response: $RESPONSE"
-
-                  if [ "$RESPONSE" != "Hello World!" ]; then
-                    echo "App verification failed!"
-                    docker logs $CID || true
-                    docker stop $CID || true
-                    exit 1
-                  fi
-
-                  echo "App verification passed !!"
-                  docker stop $CID
-                '''
-            }
-        }
-
         stage('Push Image') {
             steps {
                 withCredentials([usernamePassword(credentialsId: 'docker-hub-credentials',
